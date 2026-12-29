@@ -1,0 +1,47 @@
+name: Sync to GitVerse
+
+on:
+  push:
+  workflow_dispatch:
+  schedule:
+    - cron: '13,43 * * * *'
+
+permissions: {}
+
+concurrency:
+  group: gitverse-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository_owner == 'Magnifico4625'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Push branches and tags to GitVerse
+        shell: bash
+        env:
+          GITVERSE_DEPLOY_KEY: ${{ secrets.GITVERSE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          : "${GITVERSE_DEPLOY_KEY:?Missing GitVerse deploy key}"
+
+          repo_name=${GITHUB_REPOSITORY#*/}
+          sync_dir=$(mktemp -d)
+          trap 'rm -rf -- "$sync_dir"' EXIT
+          umask 077
+          printf '%s\n' "$GITVERSE_DEPLOY_KEY" > "$sync_dir/deploy_key"
+          unset GITVERSE_DEPLOY_KEY
+          # GitVerse publishes this host key in its SSH fingerprint documentation.
+          cat > "$sync_dir/known_hosts" <<'KNOWN_HOSTS'
+          gitverse.ru ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQCr4Mgh2eX+tkxoVcO4BQDDkC8HqJsUiKivWc0R6umR7eQM6kBsq/LgGgO7Xqts1oHl0/QhF307t7Icwf6S3pGRw5SkQC+VdIEzre/rDlDeVbU+Mzwc5GPCJB96OlOZMUVJ/xhHkw3vUowMMiShOZxpdBjKGpb/oD2hz5UY2aheDivjq1lCennAv0iN6CJfJFRHHWb6vgRMznxC8qoce3fVzcYzFd2gXA2iupdqI+6dUZsIuhDS76W3Yc/UrHOQey3NJZonsqXepfIh7GXjt4X0DQcw8fA2SMFoxmDyHMFVeTHLj1P/S1V+8NtOlqwT+ntCN4rNYtqXXbXNUw6OhThvuusmw21kgaCm9CjSSG54wf3lp+7bEn3Tkfu8Byb8hYRtqY4U+IRrSaDfdyUO8GKCNRFEnoC3c3AeTjPQF+jyx5bYbPZLPnVrPYWBNMwgA79OS/3BTOM4EuAOzLLTITew5nxjPnuwzMChr+j6+8aGaQAjNGWv7KbZxbCFxYkrwKo7Bb9wQsvGEUpzi5AGG00SrUkq1JjCf3Ep7YNqRA7HK6i8QukBOkwJ/LgI1csIG94AcWAhICoeal7XBRjZl/EiDrgbDJp/5TKtrvKzuMeRUiH6ATz6QDi2AcCFjcAv7I0HWlphwJvlN/Um0vg71h6zK/k053VhJucMxXODC6SCrw==
+          KNOWN_HOSTS
+          export GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=20 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$sync_dir/known_hosts -i $sync_dir/deploy_key"
+
+          git init --bare "$sync_dir/repo.git"
+          cd "$sync_dir/repo.git"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git remote add gitverse "git@gitverse.ru:magnifico/$repo_name.git"
+          git fetch --no-tags --no-recurse-submodules origin \
+            'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
+          git push --atomic gitverse 'refs/heads/*:refs/heads/*' 'refs/tags/*:refs/tags/*'
